@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="환율">
+<meta name="theme-color" content="#1f6feb">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<title>환율 빠른 계산기</title>
+
+<!-- ═══════════════════════════════════════════════════════════
+     ① 환율표 — 여기만 고치세요 (1 USD = ? )   2025년 기준 참고값
+     실시간 갱신이 안 될 때 쓰이는 기본값입니다.
+     ═══════════════════════════════════════════════════════════ -->
+<script>
+const RATE_BASE_NOTE = "2025년 기준 고정환율";
+const CURRENCIES = [
+  // 코드,  이름,        1 USD 당 금액,  기호,   국기,  소수자리
+  ["USD", "미국 달러",        1.00,     "$",   "🇺🇸", 2],
+  ["KRW", "대한민국 원",   1380.00,     "₩",   "🇰🇷", 0],
+  ["EUR", "유로",             0.92,     "€",   "🇪🇺", 2],
+  ["JPY", "일본 엔",        150.00,     "¥",   "🇯🇵", 0],
+  ["CNY", "중국 위안",        7.20,     "¥",   "🇨🇳", 2],
+  ["GBP", "영국 파운드",      0.78,     "£",   "🇬🇧", 2],
+  ["CHF", "스위스 프랑",      0.88,     "Fr",  "🇨🇭", 2],
+  ["HKD", "홍콩 달러",        7.80,     "HK$", "🇭🇰", 2],
+  ["SGD", "싱가포르 달러",    1.34,     "S$",  "🇸🇬", 2],
+  ["TWD", "대만 달러",       32.50,     "NT$", "🇹🇼", 2],
+  ["AUD", "호주 달러",        1.53,     "A$",  "🇦🇺", 2],
+  ["CAD", "캐나다 달러",      1.38,     "C$",  "🇨🇦", 2],
+];
+// 처음 열었을 때 켜져 있을 통화
+const DEFAULT_FROM = "USD";
+const DEFAULT_TO   = ["KRW", "USD", "EUR", "JPY"];
+// 실시간 환율을 이 시간(분)보다 오래 안 받았으면 열 때 자동으로 다시 받습니다.
+const AUTO_REFRESH_MIN = 180;
+</script>
+
+<!-- ═══════════════════════════════════════════════════════════
+     ② 서식 — 색/크기만 바꾸고 싶을 때
+     ═══════════════════════════════════════════════════════════ -->
+<style>
+:root{
+  --bg:        #f4f5f7;
+  --panel:     #ffffff;
+  --ink:       #16181d;
+  --ink-soft:  #6b7280;
+  --line:      #e3e5ea;
+  --accent:    #1f6feb;
+  --accent-bg: #e8f0fe;
+  --live:      #1a7f4b;
+  --warn:      #b45309;
+  --card-radius: 12px;
+  --font-size: 15px;
+}
+
+/* ▼▼▼ 아래는 건드리지 마세요 ▼▼▼ ───────────────────────────── */
+
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font:var(--font-size)/1.5 "Pretendard","맑은 고딕",Malgun Gothic,-apple-system,system-ui,sans-serif;
+  padding:20px; padding:max(20px,env(safe-area-inset-top)) 20px 40px;
+  -webkit-text-size-adjust:100%;
+}
+.wrap{max-width:1240px;margin:0 auto}
+header{display:flex;align-items:baseline;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+h1{font-size:20px;font-weight:700;letter-spacing:-.02em}
+.note{font-size:12px;color:var(--ink-soft)}
+
+.layout{display:grid;grid-template-columns:360px 1fr;gap:16px;align-items:start}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius);padding:16px}
+.panel + .panel{margin-top:14px}
+.label{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink-soft);text-transform:uppercase;margin-bottom:8px}
+
+#amount{
+  width:100%;border:2px solid var(--line);border-radius:10px;
+  padding:12px 14px;font-size:26px;font-weight:700;letter-spacing:-.01em;
+  font-family:ui-monospace,"Consolas",monospace;background:#fff;color:var(--ink);outline:none;
+}
+#amount:focus{border-color:var(--accent)}
+.parsed{margin-top:8px;padding:10px 12px;background:#fafbfc;border:1px dashed var(--line);border-radius:8px;min-height:56px}
+.parsed .digits{font-family:ui-monospace,Consolas,monospace;font-size:17px;font-weight:700;word-break:break-all}
+.parsed .kread{font-size:12.5px;color:var(--ink-soft);margin-top:3px}
+.parsed.err .digits{color:#c0392b;font-size:14px;font-weight:600}
+.hint{font-size:11.5px;color:var(--ink-soft);margin-top:7px;line-height:1.6}
+.hint code{background:#eef0f3;border-radius:4px;padding:1px 5px;font-family:ui-monospace,Consolas,monospace}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{
+  display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;
+  border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;
+  background:#fff;transition:.12s;-webkit-tap-highlight-color:transparent;
+}
+.chip:hover{border-color:#c6cad2}
+.chip.on{background:var(--accent-bg);border-color:var(--accent);color:var(--accent)}
+.chip.on.src{background:var(--accent);border-color:var(--accent);color:#fff}
+
+.tools{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.btn{
+  border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 11px;
+  font-size:12px;font-weight:600;color:var(--ink-soft);cursor:pointer;font-family:inherit;
+  -webkit-tap-highlight-color:transparent;
+}
+.btn:hover{border-color:#c6cad2;color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{border-color:var(--accent);color:var(--accent);background:var(--accent-bg)}
+
+.status{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;line-height:1.5}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ink-soft);flex:none;margin-top:5px}
+.dot.live{background:var(--live)}
+.dot.warn{background:var(--warn)}
+.status b{font-weight:700}
+.status .sub{display:block;color:var(--ink-soft);font-size:11.5px;margin-top:1px}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:12px}
+.card{
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--card-radius);
+  padding:14px 15px;position:relative;transition:.12s;
+}
+.card:hover{border-color:#c9ced8;box-shadow:0 2px 10px rgba(20,25,40,.05)}
+.card.is-src{border-color:var(--accent);background:linear-gradient(180deg,var(--accent-bg) 0,#fff 46px)}
+.card .top{display:flex;align-items:center;gap:7px;margin-bottom:9px}
+.card .code{font-size:13px;font-weight:800;letter-spacing:.02em}
+.card .cname{font-size:11.5px;color:var(--ink-soft)}
+.card .badge{margin-left:auto;font-size:10px;font-weight:700;color:var(--accent);background:#fff;
+  border:1px solid var(--accent);border-radius:4px;padding:1px 5px}
+.card .full{
+  font-family:ui-monospace,Consolas,monospace;font-size:21px;font-weight:700;
+  letter-spacing:-.02em;word-break:break-all;line-height:1.25;cursor:pointer;
+  font-variant-numeric:tabular-nums;
+}
+.card .full:hover{color:var(--accent)}
+.card .short{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.card .short span{
+  font-size:12.5px;font-weight:700;background:#f2f4f7;border-radius:6px;padding:3px 8px;
+  font-family:ui-monospace,Consolas,monospace;
+}
+.card .rate{font-size:11px;color:var(--ink-soft);margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}
+.empty{color:var(--ink-soft);font-size:13.5px;padding:36px;text-align:center;
+  border:1px dashed var(--line);border-radius:var(--card-radius);background:var(--panel)}
+
+.rate-edit{display:none}
+.rate-edit.open{display:block}
+.rate-row{display:flex;align-items:center;gap:8px;padding:3px 0}
+.rate-row label{font-size:12px;font-weight:700;width:44px;font-family:ui-monospace,Consolas,monospace}
+.rate-row input{
+  flex:1;border:1px solid var(--line);border-radius:6px;padding:5px 8px;font-size:13px;
+  font-family:ui-monospace,Consolas,monospace;text-align:right;outline:none;
+}
+.rate-row input:focus{border-color:var(--accent)}
+.toast{
+  position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(14px);
+  background:#16181d;color:#fff;font-size:12.5px;font-weight:600;padding:9px 16px;border-radius:999px;
+  opacity:0;pointer-events:none;transition:.18s;max-width:90vw;text-align:center;
+}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<noscript><div style="max-width:1240px;margin:0 auto 14px;padding:12px 14px;border:1px solid #f0c36d;background:#fff8e5;border-radius:10px;font-size:13.5px;line-height:1.7">
+  <b>자바스크립트가 꺼져 있어 계산기가 동작하지 않습니다.</b><br>
+  브라우저 설정에서 자바스크립트를 켜 주세요.
+</div></noscript>
+
+<div class="wrap">
+  <header>
+    <h1>환율 빠른 계산기</h1>
+    <span class="note" id="headNote"></span>
+  </header>
+
+  <div class="layout">
+    <!-- 좌측 -->
+    <div>
+      <div class="panel">
+        <div class="label">금액 입력</div>
+        <input id="amount" placeholder="2.3B" autocomplete="off" spellcheck="false"
+               autocapitalize="off" inputmode="text">
+        <div class="parsed" id="parsed"><div class="digits">—</div></div>
+        <div class="hint">
+          <code>2.3B</code> <code>450M</code> <code>1.2T</code> <code>30K</code>
+          <code>5억</code> <code>3천만</code> <code>1.5조</code> <code>1,234,567</code>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="label">기준 통화 (입력한 금액의 단위)</div>
+        <div class="chips" id="srcChips"></div>
+      </div>
+
+      <div class="panel">
+        <div class="label">보여줄 통화 (복수 선택)</div>
+        <div class="chips" id="dstChips"></div>
+        <div class="tools">
+          <button class="btn" id="btnAll">전체 선택</button>
+          <button class="btn" id="btnNone">전체 해제</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="label">환율 기준</div>
+        <div class="status" id="rateStatus"><span class="dot"></span><span>확인 중…</span></div>
+        <div class="tools">
+          <button class="btn primary" id="btnLive">실시간 환율 받기</button>
+          <button class="btn" id="btnFixed">2025 고정값</button>
+          <button class="btn" id="btnRate">직접 수정</button>
+        </div>
+        <div class="rate-edit" id="rateEdit" style="margin-top:12px">
+          <div class="label">1 USD =</div>
+          <div id="rateRows"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 우측 -->
+    <div>
+      <div class="cards" id="cards"></div>
+      <div class="empty" id="empty">왼쪽에 금액을 입력하고 통화를 선택하세요.</div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const $ = s => document.querySelector(s);
+  const LS = "fx-quick-v2";
+  const DEFAULT_RATES = Object.fromEntries(CURRENCIES.map(c => [c[0], c[2]]));
+  const META = Object.fromEntries(CURRENCIES.map(c => [c[0], {name:c[1], sym:c[3], flag:c[4], dp:c[5]}]));
+
+  // mode: "fixed" | "live" | "manual"
+  let state = { amount:"", from:DEFAULT_FROM, to:DEFAULT_TO.slice(),
+                rates:{...DEFAULT_RATES}, mode:"fixed", src:null, quoteAt:null, gotAt:null };
+  try{ const s = JSON.parse(localStorage.getItem(LS)||"null");
+       if(s) state = {...state, ...s, rates:{...DEFAULT_RATES, ...(s.rates||{})}}; }catch(e){}
+  const save = () => { try{ localStorage.setItem(LS, JSON.stringify(state)); }catch(e){} };
+
+  /* ── 실시간 환율 소스 (무료·키 불필요) ─────────────────── */
+  const SOURCES = [
+    { name:"open.er-api.com", url:"https://open.er-api.com/v6/latest/USD",
+      parse: j => (j && j.result === "success" && j.rates)
+        ? { rates:j.rates, at: j.time_last_update_unix ? j.time_last_update_unix*1000 : null } : null },
+    { name:"currency-api", url:"https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json",
+      parse: j => { const r = j && j.usd; if(!r) return null;
+        const out = {}; for(const k in r) out[k.toUpperCase()] = r[k];
+        return { rates:out, at: j.date ? Date.parse(j.date) : null }; } },
+  ];
+
+  async function fetchLive(manual){
+    const btn = $("#btnLive");
+    btn.disabled = true; btn.textContent = "받는 중…";
+    let ok = false, lastErr = "";
+    for(const s of SOURCES){
+      try{
+        const ctl = new AbortController();
+        const timer = setTimeout(()=>ctl.abort(), 7000);
+        const res = await fetch(s.url, {signal:ctl.signal, cache:"no-store"});
+        clearTimeout(timer);
+        if(!res.ok){ lastErr = "HTTP "+res.status; continue; }
+        const parsed = s.parse(await res.json());
+        if(!parsed){ lastErr = "형식 불일치"; continue; }
+        const next = {};
+        for(const c of CURRENCIES){
+          const v = Number(parsed.rates[c[0]]);
+          if(isFinite(v) && v > 0) next[c[0]] = v;
+        }
+        next.USD = 1;
+        if(Object.keys(next).length < 4){ lastErr = "통화 부족"; continue; }
+        state.rates = {...state.rates, ...next};
+        state.mode = "live"; state.src = s.name;
+        state.quoteAt = parsed.at; state.gotAt = Date.now();
+        ok = true; break;
+      }catch(e){ lastErr = (e && e.name === "AbortError") ? "시간 초과" : "연결 실패"; }
+    }
+    btn.disabled = false; btn.textContent = "실시간 환율 받기";
+    if(ok){ renderRateRows(); render(); save(); if(manual) toast("실시간 환율을 받았습니다"); }
+    else if(manual) toast("실시간 환율 실패 (" + (lastErr||"연결 실패") + ") — 기존 값 유지");
+    renderStatus();
+    return ok;
+  }
+
+  /* ── 입력 파싱 ─────────────────────────────────────────── */
+  const SUFFIX = [
+    ["천만",1e7],["백만",1e6],["십억",1e9],["천억",1e11],
+    ["조",1e12],["억",1e8],["만",1e4],["천",1e3],
+    ["t",1e12],["b",1e9],["m",1e6],["k",1e3],
+  ];
+  function parseAmount(raw){
+    let s = String(raw).trim().toLowerCase()
+      .replace(/[,\s_₩$€£¥]/g,"").replace(/원|달러|엔|위안|유로/g,"");
+    if(!s) return null;
+    const m = s.match(/^(-?\d*\.?\d+)(.*)$/);
+    if(!m) return NaN;
+    let n = parseFloat(m[1]), rest = m[2];
+    if(rest){
+      let matched = false;
+      for(const [k,v] of SUFFIX){
+        if(rest.startsWith(k)){ n *= v; rest = rest.slice(k.length); matched = true; break; }
+      }
+      if(!matched || rest) return NaN;
+    }
+    return n;
+  }
+
+  /* ── 출력 포맷 ─────────────────────────────────────────── */
+  const fmt = (n,dp=2) => n.toLocaleString("en-US",{minimumFractionDigits:0,maximumFractionDigits:dp});
+
+  function westShort(n){
+    const a = Math.abs(n), sg = n<0?"-":"";
+    if(a>=1e12) return sg+(a/1e12).toFixed(2).replace(/\.?0+$/,"")+"T";
+    if(a>=1e9)  return sg+(a/1e9 ).toFixed(2).replace(/\.?0+$/,"")+"B";
+    if(a>=1e6)  return sg+(a/1e6 ).toFixed(2).replace(/\.?0+$/,"")+"M";
+    if(a>=1e3)  return sg+(a/1e3 ).toFixed(1).replace(/\.?0+$/,"")+"K";
+    return sg+a.toFixed(a<1?2:0);
+  }
+  function korShort(n, unit){
+    const a = Math.abs(n), sg = n<0?"-":"", u = unit||"";
+    if(a>=1e12) return sg+(a/1e12).toFixed(2).replace(/\.?0+$/,"")+"조"+u;
+    if(a>=1e8)  return sg+(a/1e8 ).toFixed(2).replace(/\.?0+$/,"")+"억"+u;
+    if(a>=1e7)  return sg+(a/1e7 ).toFixed(1).replace(/\.?0+$/,"")+"천만"+u;
+    if(a>=1e4)  return sg+(a/1e4 ).toFixed(1).replace(/\.?0+$/,"")+"만"+u;
+    return sg+fmt(a,0)+u;
+  }
+  function korFull(n){
+    let r = Math.round(Math.abs(n)); const sg = n<0?"-":"";
+    if(r===0) return "0";
+    const out=[];
+    for(const [v,u] of [[1e12,"조"],[1e8,"억"],[1e4,"만"]]){
+      const q = Math.floor(r/v);
+      if(q>0){ out.push(fmt(q,0)+u); r -= q*v; }
+    }
+    if(r>0) out.push(fmt(r,0));
+    return sg+out.join(" ");
+  }
+  function when(ms){
+    if(!ms) return "";
+    const d = new Date(ms), p = n => String(n).padStart(2,"0");
+    return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  /* ── 환율 상태 표시 ────────────────────────────────────── */
+  function renderStatus(){
+    const el = $("#rateStatus"), off = !navigator.onLine;
+    let dot = "", main = "", sub = "";
+    if(state.mode === "live"){
+      const stale = state.gotAt && (Date.now() - state.gotAt > AUTO_REFRESH_MIN*60*1000);
+      dot = (off || stale) ? "warn" : "live";
+      main = (off || stale) ? "마지막 실시간 환율" : "실시간 환율";
+      sub  = `${when(state.quoteAt || state.gotAt)} 기준 · ${state.src}` + (off ? " · 오프라인" : "");
+    }else if(state.mode === "manual"){
+      dot = "warn"; main = "직접 수정한 환율";
+      sub = "「2025 고정값」이나 「실시간 환율 받기」로 되돌릴 수 있습니다";
+    }else{
+      dot = ""; main = RATE_BASE_NOTE;
+      sub = off ? "오프라인 — 연결되면 실시간으로 바꿀 수 있습니다" : "참고용 근사값입니다";
+    }
+    el.innerHTML = `<span class="dot ${dot}"></span><span><b>${main}</b><span class="sub">${sub}</span></span>`;
+  }
+
+  /* ── 칩 렌더 ───────────────────────────────────────────── */
+  function renderChips(){
+    $("#srcChips").innerHTML = CURRENCIES.map(c=>
+      `<label class="chip${state.from===c[0]?" on src":""}" data-src="${c[0]}">${c[4]} ${c[0]}</label>`).join("");
+    $("#dstChips").innerHTML = CURRENCIES.map(c=>
+      `<label class="chip${state.to.includes(c[0])?" on":""}" data-dst="${c[0]}">${c[4]} ${c[0]}</label>`).join("");
+  }
+  document.addEventListener("click", e=>{
+    const s = e.target.closest("[data-src]");
+    if(s){ state.from = s.dataset.src; renderChips(); render(); save(); return; }
+    const d = e.target.closest("[data-dst]");
+    if(d){
+      const c = d.dataset.dst;
+      state.to = state.to.includes(c) ? state.to.filter(x=>x!==c) : [...state.to, c];
+      renderChips(); render(); save();
+    }
+  });
+
+  /* ── 환율 수정 ─────────────────────────────────────────── */
+  function renderRateRows(){
+    $("#rateRows").innerHTML = CURRENCIES.map(c=>
+      `<div class="rate-row"><label>${c[0]}</label>
+       <input type="number" step="any" inputmode="decimal" data-rate="${c[0]}" value="${state.rates[c[0]]}"></div>`
+    ).join("");
+  }
+  $("#btnRate").onclick = ()=> $("#rateEdit").classList.toggle("open");
+  $("#rateRows").addEventListener("input", e=>{
+    const k = e.target.dataset.rate; if(!k) return;
+    const v = parseFloat(e.target.value);
+    if(isFinite(v) && v>0){ state.rates[k]=v; state.mode="manual"; render(); renderStatus(); save(); }
+  });
+  $("#btnFixed").onclick = ()=>{
+    state.rates = {...DEFAULT_RATES}; state.mode="fixed"; state.src=null; state.quoteAt=null; state.gotAt=null;
+    renderRateRows(); render(); renderStatus(); save(); toast("2025년 고정환율로 되돌렸습니다");
+  };
+  $("#btnLive").onclick = ()=> fetchLive(true);
+  $("#btnAll").onclick  = ()=>{ state.to = CURRENCIES.map(c=>c[0]); renderChips(); render(); save(); };
+  $("#btnNone").onclick = ()=>{ state.to = []; renderChips(); render(); save(); };
+
+  /* ── 메인 렌더 ─────────────────────────────────────────── */
+  function render(){
+    const n = parseAmount($("#amount").value), p = $("#parsed");
+    if(n===null){ p.className="parsed"; p.innerHTML = `<div class="digits">—</div>`; }
+    else if(!isFinite(n)){ p.className="parsed err"; p.innerHTML = `<div class="digits">인식할 수 없는 형식입니다</div>`; }
+    else{
+      p.className="parsed";
+      p.innerHTML = `<div class="digits">${fmt(n,4)}</div>
+                     <div class="kread">${korFull(n)} · ${westShort(n)}</div>`;
+    }
+
+    const cards = $("#cards"), empty = $("#empty");
+    if(n===null || !isFinite(n) || state.to.length===0){
+      cards.innerHTML=""; empty.style.display="block";
+      empty.textContent = state.to.length===0
+        ? "보여줄 통화를 하나 이상 선택하세요."
+        : "왼쪽에 금액을 입력하고 통화를 선택하세요.";
+      return;
+    }
+    empty.style.display="none";
+
+    const rFrom = state.rates[state.from], usd = n / rFrom;
+    cards.innerHTML = state.to.map(code=>{
+      const m = META[code], r = state.rates[code], val = usd * r;
+      const unit = code==="KRW" ? "원" : (code==="JPY" ? "엔" : "");
+      const isSrc = code===state.from;
+      const pair = isSrc ? "입력한 금액과 동일 (기준 통화)"
+        : `1 ${state.from} = ${fmt(r/rFrom,6)} ${code}　|　1 ${code} = ${fmt(rFrom/r,6)} ${state.from}`;
+      return `<div class="card${isSrc?" is-src":""}">
+        <div class="top">
+          <span>${m.flag}</span><span class="code">${code}</span>
+          <span class="cname">${m.name}</span>
+          ${isSrc?'<span class="badge">기준</span>':''}
+        </div>
+        <div class="full" data-copy="${val.toFixed(m.dp)}">${m.sym}${fmt(val,m.dp)}</div>
+        <div class="short"><span>${westShort(val)}</span><span>${korShort(val,unit)}</span></div>
+        <div class="rate">${pair}</div>
+      </div>`;
+    }).join("");
+  }
+
+  /* ── 복사 · 토스트 ─────────────────────────────────────── */
+  let tid;
+  function toast(msg){
+    const t=$("#toast"); t.textContent=msg; t.classList.add("show");
+    clearTimeout(tid); tid=setTimeout(()=>t.classList.remove("show"),1800);
+  }
+  $("#cards").addEventListener("click", e=>{
+    const el = e.target.closest("[data-copy]"); if(!el) return;
+    const txt = el.dataset.copy;
+    const fallback = t => {
+      const ta=document.createElement("textarea"); ta.value=t;
+      ta.style.cssText="position:fixed;opacity:0"; document.body.appendChild(ta);
+      ta.select(); try{ document.execCommand("copy"); toast("복사: "+t); }catch(_){}
+      document.body.removeChild(ta);
+    };
+    if(navigator.clipboard) navigator.clipboard.writeText(txt).then(()=>toast("복사: "+txt)).catch(()=>fallback(txt));
+    else fallback(txt);
+  });
+
+  /* ── 시작 ──────────────────────────────────────────────── */
+  $("#headNote").textContent = "숫자를 넣으면 선택한 통화로 한 번에 환산됩니다";
+  $("#amount").value = state.amount;
+  $("#amount").addEventListener("input", ()=>{ state.amount = $("#amount").value; render(); save(); });
+  window.addEventListener("online",  ()=>{ renderStatus(); if(state.mode==="live") fetchLive(false); });
+  window.addEventListener("offline", renderStatus);
+
+  renderChips(); renderRateRows(); render(); renderStatus();
+  if(!/Mobi|Android|iPad|iPhone/.test(navigator.userAgent)) $("#amount").focus();
+
+  // 마지막으로 받은 지 오래됐고 온라인이면 조용히 갱신
+  const stale = !state.gotAt || (Date.now() - state.gotAt > AUTO_REFRESH_MIN*60*1000);
+  const wantAuto = state.mode !== "manual" && (state.mode === "live" ? stale : !state.gotAt);
+  if(navigator.onLine && wantAuto) fetchLive(false);
+
+  if("serviceWorker" in navigator)
+    window.addEventListener("load", ()=> navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+})();
+</script>
+</body>
+</html>
